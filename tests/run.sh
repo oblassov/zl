@@ -43,10 +43,11 @@ field() {
   }'
 }
 
-# run_zl ARGS KEYS: run "zl ARGS" in a scripted terminal fed by the function
-# KEYS, then print zl's exit status and the terminal's quit key afterwards
+# run_zl ARGS KEYS [DIR]: run "zl ARGS" with the zl.zsh in DIR, by default the
+# repository, in a scripted terminal fed by the function KEYS, then print zl's
+# exit status and the terminal's quit key afterwards
 run_zl() {
-  printf '. %s/zl.zsh\nzl %s\necho "ZL-EXIT=$?"\nstty -a\n' "$here" "$1" >"$work/t.zsh"
+  printf '. %s/zl.zsh\nzl %s\necho "ZL-EXIT=$?"\nstty -a\n' "${3:-$here}" "$1" >"$work/t.zsh"
   "$2" | script -q -c "zsh -f $work/t.zsh" "$work/t.log" >/dev/null 2>&1
   printf '%s %s' "$(grep -a -o 'ZL-EXIT=[0-9]*' "$work/t.log" | cut -d= -f2)" \
     "$(grep -a -o 'quit = [^;]*' "$work/t.log" | tr -d '\r')"
@@ -137,6 +138,19 @@ check "the renamed session keeps its place at the top" zt-r "$(cat "$work/rename
 check "F2 refuses a name that is taken" 2 "$(cat "$work/rename-taken")"
 zmx send zt-r "$(printf 'exit\r')" >/dev/null; sleep 1.5
 check "list hides a renamed session that has ended" 0 "$("$here/zl_list.sh" | cut -f1 | grep -c '^zt-r$')"
+
+# A clone outside ~/.custom/zl: copy the scripts elsewhere and hide the real
+# home, so zl can only find its list and preview next to the zl.zsh it was
+# sourced from. Up then Enter attaches the second line, which needs the list.
+mkdir "$work/copy" "$work/home"
+cp "$here/zl.zsh" "$here/zl_list.sh" "$here/zl_preview.sh" "$work/copy"
+keys_copy() {
+  sleep 2; printf '\034'; sleep 1.5; printf 'zt-y'; sleep 0.7; printf '\r'; sleep 1.5
+  printf '\034'; sleep 1.5; printf '\033[A'; sleep 0.5; printf '\r'; sleep 1.5; attached >"$work/copy-up"
+  printf '\034'; sleep 1.5; printf '\021'; sleep 1.5
+}
+(HOME=$work/home run_zl zt-x keys_copy "$work/copy" >/dev/null)
+check "zl finds its helper scripts next to the zl.zsh it was sourced from" zt-x "$(cat "$work/copy-up")"
 
 keys_esc() { sleep 2; printf '\033'; sleep 1.5; }
 check "plain zl quits on Esc when there is no session to go back to" "0 quit = ^\\" "$(run_zl '' keys_esc)"
