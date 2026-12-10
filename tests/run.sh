@@ -9,6 +9,9 @@ work=$(mktemp -d)
 ZMX_DIR=$work/sock
 export ZMX_DIR
 unset ZMX_SESSION
+# Use fzf's default layout, where Up moves to the next line, whatever the
+# user's own fzf options say.
+unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
 failures=0
 
 cleanup() {
@@ -64,7 +67,9 @@ for d in "zt dir" "zt é" "zt 100%"; do
   check "list shows the folder of session '$d'" "$work/$d" \
     "$("$here/zl_list.sh" | awk -F'\t' -v s="$d" '$1 == s { print $3 }')"
 done
-check "list puts the given session first" "zt é" "$("$here/zl_list.sh" "zt é" | head -n 1 | cut -f1)"
+check "list puts the given session first" "zt é" "$(ZL_RECENT="zt é" "$here/zl_list.sh" | head -n 1 | cut -f1)"
+check "list shows ZL_RECENT sessions in that order, then the rest" "zt 100%|zt dir|zt é" \
+  "$(ZL_RECENT=$(printf 'zt 100%%\nzt dir') "$here/zl_list.sh" | cut -f1 | paste -sd'|')"
 for d in "zt dir" "zt é" "zt 100%"; do zmx kill "$d" >/dev/null; done
 
 # The preview turns cursor-forward codes into spaces
@@ -103,6 +108,18 @@ check "a command that exits at once reopens the menu, and Alt+N creates in the f
 check "Alt+R types a command into the session" 1 "$(cat "$work/alt-r")"
 check "Ctrl+D with y kills the session" 0 "$(cat "$work/ctrl-d")"
 check "Ctrl+Q quits with status 0 and restores the quit key" "0 quit = ^\\" "$result"
+
+keys_order() {
+  sleep 2; printf '\034'; sleep 1.5; printf 'zt-c'; sleep 0.7; printf '\r'; sleep 1.5
+  printf '\034'; sleep 1.5; printf '\033[A'; sleep 0.5; printf '\r'; sleep 1.5; attached >"$work/order"
+  printf '\034'; sleep 1.5; printf 'zt-dir'; sleep 0.7; printf '\004'; sleep 1; printf 'y\r'; sleep 1.5
+  printf '\025'; sleep 0.7; printf '\033[A'; sleep 0.3; printf '\033[A'; sleep 0.5; printf '\r'; sleep 1.5
+  attached >"$work/reload"
+  printf '\034'; sleep 1.5; printf '\021'; sleep 1.5
+}
+run_zl zt-n keys_order >/dev/null
+check "Up then Enter attaches the session entered before the one just left" zt-n "$(cat "$work/order")"
+check "the list keeps its order after Ctrl+D reloads it" zt-a "$(cat "$work/reload")"
 
 keys_esc() { sleep 2; printf '\033'; sleep 1.5; }
 check "plain zl quits on Esc when there is no session to go back to" "0 quit = ^\\" "$(run_zl '' keys_esc)"

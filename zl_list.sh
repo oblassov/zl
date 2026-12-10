@@ -1,8 +1,9 @@
 #!/bin/sh
 # Print one line per zmx session for the zl menu: the name, a tab, then the
 # program, folder and attached clients in aligned columns, then a tab and the
-# full folder path, which the menu hides and uses for Alt+N. The session named
-# in $1, the one zl just left, comes first so the menu highlights it.
+# full folder path, which the menu hides and uses for Alt+N. ZL_RECENT holds
+# the sessions this zl entered, one per line, newest first. They come first in
+# that order, then the other sessions in zmx list order.
 # zmx reports the folder as a URL, so a space arrives as %20. The first awk
 # decodes each %XX in the cwd field back into its byte. LC_ALL=C makes %c print
 # a raw byte, so a multibyte letter such as é (%C3%A9) comes out intact.
@@ -19,7 +20,12 @@ zmx list 2>/dev/null | LC_ALL=C awk -F'\t' -v OFS='\t' '
       $i = out s
     }
     print
-  }' | awk -F'\t' -v cur="$1" -v home="$HOME" '
+  }' | awk -F'\t' -v home="$HOME" '
+  function line(i) {
+    printf "%s\t%*s%-16s %-40s %s client%s\t%s\n", name[i], width - length(name[i]), "", \
+      cmd[i], cwd[i], clients[i], (clients[i] == 1 ? "" : "s"), path[i]
+  }
+  BEGIN { m = split(ENVIRON["ZL_RECENT"], recent, "\n") }
   /name=/ {
     delete f
     for (i = 1; i <= NF; i++) {
@@ -30,12 +36,11 @@ zmx list 2>/dev/null | LC_ALL=C awk -F'\t' -v OFS='\t' '
     n++; name[n] = f["name"]; cmd[n] = (f["cmd"] != "" ? f["cmd"] : "shell"); path[n] = dir
     if (index(dir, home) == 1) dir = "~" substr(dir, length(home) + 1)
     cwd[n] = dir; clients[n] = f["clients"]
+    at[f["name"]] = n
     if (length(f["name"]) > width) width = length(f["name"])
   }
   END {
-    for (pass = 1; pass <= 2; pass++)
-      for (i = 1; i <= n; i++)
-        if ((pass == 1) == (name[i] == cur))
-          printf "%s\t%*s%-16s %-40s %s client%s\t%s\n", name[i], width - length(name[i]), "", \
-            cmd[i], cwd[i], clients[i], (clients[i] == 1 ? "" : "s"), path[i]
+    for (k = 1; k <= m; k++)
+      if (recent[k] in at) { line(at[recent[k]]); shown[recent[k]] = 1 }
+    for (i = 1; i <= n; i++) if (!(name[i] in shown)) line(i)
   }'

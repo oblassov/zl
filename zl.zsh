@@ -36,9 +36,10 @@ IN THE MENU
 
 LIST AND PREVIEW
   Each line shows a session's name, program, folder and attached clients.
-  The session just left comes first. The preview shows the highlighted
-  session's screen: on the right in a landscape window, below the list in a
-  portrait one.
+  The sessions entered from this zl come first, the most recent at the top,
+  so the session just left is highlighted. Sessions entered elsewhere follow.
+  The preview shows the highlighted session's screen: on the right in a
+  landscape window, below the list in a portrait one.
 
 NOTES
   zl refuses to run inside a zmx session.
@@ -54,8 +55,8 @@ EOF
     echo "zl: already inside zmx session $ZMX_SESSION" >&2
     return 1
   fi
-  local name=$1 prev next dir=$PWD rc
-  local -a words cmd
+  local name=$1 next dir=$PWD rc
+  local -a words cmd recent
   # Ctrl+\ is the terminal's quit key outside raw mode. Turn it off while zl
   # runs, so a second Ctrl+\ pressed before fzf starts waits for fzf instead
   # of killing it. The always block restores the terminal however zl ends.
@@ -64,12 +65,15 @@ EOF
   {
     while true; do
       if [[ -n $name ]]; then
+        # recent holds the sessions this zl entered, newest first. The menu
+        # lists them first, so sessions used from other windows stay below.
+        recent=($name ${recent:#$name})
         # A command that exits at once makes attach fail. zmx prints the error,
         # and the menu opens again instead of zl stopping.
         (cd -- "$dir" && zmx attach "$name" "${cmd[@]}")
         cmd=()
       fi
-      next=$("$HOME/.custom/zl/zl_list.sh" "$name" | fzf --prompt "zmx session> " --height 100% \
+      next=$(ZL_RECENT=${(F)recent} "$HOME/.custom/zl/zl_list.sh" | ZL_RECENT=${(F)recent} fzf --prompt "zmx session> " --height 100% \
         --delimiter '\t' --with-nth 1,2 --nth 1 --accept-nth 1 --tabstop 1 \
         --preview '"$HOME/.custom/zl/zl_preview.sh" {1}' --preview-window down,50% \
         --bind 'start,resize:transform:[ "$FZF_COLUMNS" -gt $((FZF_LINES * 2)) ] && echo "change-preview-window(right,50%)" || echo "change-preview-window(down,50%)"' \
@@ -91,8 +95,8 @@ EOF
           continue ;;
         3) return 0 ;; # Ctrl+Q
         5) # Ctrl+\ again: switch to the session before the one just left
-          if [[ -n $prev ]] && zmx list --short | grep -qxF -- "$prev"; then
-            next=$prev
+          if [[ -n $recent[2] ]] && zmx list --short | grep -qxF -- "$recent[2]"; then
+            next=$recent[2]
           else
             continue
           fi ;;
@@ -100,7 +104,6 @@ EOF
       esac
       words=(${(Q)${(z)next}})
       if (( ${#words} )); then
-        [[ $words[1] != "$name" ]] && prev=$name
         name=$words[1]
         cmd=(${words[2,-1]})
       fi
