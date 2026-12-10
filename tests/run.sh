@@ -121,6 +121,23 @@ run_zl zt-n keys_order >/dev/null
 check "Up then Enter attaches the session entered before the one just left" zt-n "$(cat "$work/order")"
 check "the list keeps its order after Ctrl+D reloads it" zt-a "$(cat "$work/reload")"
 
+keys_rename() {
+  sleep 2; printf '\034'; sleep 1.5; printf '\033OQ'; sleep 1; printf 'zt-r\r'; sleep 1.5
+  zmx list --short | grep -c '^zt-[ar]$' >"$work/rename"; zmx list --short | grep -x zt-r >>"$work/rename"
+  printf '\033'; sleep 1.5; attached >"$work/rename-esc"
+  printf '\034'; sleep 1.5; printf '\r'; sleep 1.5; attached >"$work/rename-first"
+  printf '\034'; sleep 1.5; printf '\033OQ'; sleep 1; printf 'zt-c\r'; sleep 1.5
+  zmx list --short | grep -c '^zt-[rc]$' >"$work/rename-taken"
+  printf '\021'; sleep 1.5
+}
+run_zl zt-a keys_rename >/dev/null
+check "F2 renames the highlighted session" "1 zt-r" "$(tr '\n' ' ' <"$work/rename" | sed 's/ $//')"
+check "Esc after a rename goes back to the renamed session" zt-r "$(cat "$work/rename-esc")"
+check "the renamed session keeps its place at the top" zt-r "$(cat "$work/rename-first")"
+check "F2 refuses a name that is taken" 2 "$(cat "$work/rename-taken")"
+zmx send zt-r "$(printf 'exit\r')" >/dev/null; sleep 1.5
+check "list hides a renamed session that has ended" 0 "$("$here/zl_list.sh" | cut -f1 | grep -c '^zt-r$')"
+
 keys_esc() { sleep 2; printf '\033'; sleep 1.5; }
 check "plain zl quits on Esc when there is no session to go back to" "0 quit = ^\\" "$(run_zl '' keys_esc)"
 

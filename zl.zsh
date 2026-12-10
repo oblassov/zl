@@ -30,6 +30,7 @@ IN THE MENU
   Alt+R           ask for a command and type it into the highlighted session;
                   the menu stays open
   Ctrl+D          kill the highlighted session after a y/N question
+  F2              ask for a new name and rename the highlighted session
   Ctrl+\          switch to the previous session
   Esc             go back to the session just left (Ctrl+C and Ctrl+G too)
   Ctrl+Q          quit zl; every session keeps running
@@ -45,6 +46,9 @@ NOTES
   zl refuses to run inside a zmx session.
   Alt+R types into whatever runs in the session, Neovim included.
   Ctrl+[ does not work as Esc: Ghostty sends it as ESC [ 91 ; 5 u.
+  zmx has no rename, so F2 moves the session's socket. The shell inside a
+  renamed session keeps the old name in ZMX_SESSION, so zmx detach fails
+  there; Ctrl+\ works. zmx keeps writing its log under the old name.
   Without zl, plain zmx works: zmx attach NAME, zmx list, zmx kill NAME.
   Files: ~/.custom/zl/zl.zsh (this command), ~/.custom/zl/zl_list.sh (the
   list), ~/.custom/zl/zl_preview.sh (the preview).
@@ -55,7 +59,7 @@ EOF
     echo "zl: already inside zmx session $ZMX_SESSION" >&2
     return 1
   fi
-  local name=$1 next dir=$PWD rc
+  local name=$1 next dir=$PWD rc old new sock skip_attach=0
   local -a words cmd recent
   # Ctrl+\ is the terminal's quit key outside raw mode. Turn it off while zl
   # runs, so a second Ctrl+\ pressed before fzf starts waits for fzf instead
@@ -64,7 +68,7 @@ EOF
   stty quit undef
   {
     while true; do
-      if [[ -n $name ]]; then
+      if [[ -n $name ]] && (( ! skip_attach )); then
         # recent holds the sessions this zl entered, newest first. The menu
         # lists them first, so sessions used from other windows stay below.
         recent=($name ${recent:#$name})
@@ -73,15 +77,17 @@ EOF
         (cd -- "$dir" && zmx attach "$name" "${cmd[@]}")
         cmd=()
       fi
+      skip_attach=0
       next=$(ZL_RECENT=${(F)recent} "$HOME/.custom/zl/zl_list.sh" | ZL_RECENT=${(F)recent} fzf --prompt "zmx session> " --height 100% \
         --delimiter '\t' --with-nth 1,2 --nth 1 --accept-nth 1 --tabstop 1 \
         --preview '"$HOME/.custom/zl/zl_preview.sh" {1}' --preview-window down,50% \
         --bind 'start,resize:transform:[ "$FZF_COLUMNS" -gt $((FZF_LINES * 2)) ] && echo "change-preview-window(right,50%)" || echo "change-preview-window(down,50%)"' \
-        --header $'Enter: attach or create (NAME COMMAND runs COMMAND)  Alt+Enter: create typed name\nAlt+N: new session in highlighted folder  Alt+R: type a command into highlighted\nCtrl+D: kill  Ctrl+\\: previous session  Esc: back  Ctrl+Q: quit' \
+        --header $'Enter: attach or create (NAME COMMAND runs COMMAND)  Alt+Enter: create typed name\nAlt+N: new session in highlighted folder  Alt+R: type a command into highlighted\nCtrl+D: kill  F2: rename  Ctrl+\\: previous session  Esc: back  Ctrl+Q: quit' \
         --bind enter:accept-or-print-query --bind alt-enter:print-query \
         --bind 'ctrl-d:execute(printf "Kill zmx session %s? [y/N] " {1}; read -r answer; [ "$answer" = y ] && zmx kill {1})+reload("$HOME/.custom/zl/zl_list.sh")' \
         --bind 'alt-n:become(printf "New session in %s, NAME [COMMAND]: " {3} >/dev/tty; read -r line </dev/tty; printf "%s\t%s" {3} "$line"; exit 4)' \
         --bind 'alt-r:execute(printf "Command to type into %s: " {1}; read -r line; [ -n "$line" ] && zmx send {1} "$(printf "%s\r" "$line")")+refresh-preview' \
+        --bind 'f2:become(printf "Rename %s to: " {1} >/dev/tty; read -r line </dev/tty; printf "%s\t%s" {1} "$line"; exit 6)' \
         --bind 'ctrl-q:become(exit 3)' --bind 'ctrl-\:become(exit 5)')
       rc=$?
       dir=$PWD
@@ -94,6 +100,18 @@ EOF
           [[ -n $name ]] || return 0
           continue ;;
         3) return 0 ;; # Ctrl+Q
+        6) # F2: next is "OLD<TAB>NEW". Reopen the menu without attaching.
+          old=${next%%$'\t'*} new=${next#*$'\t'}
+          skip_attach=1
+          [[ -n $new ]] || continue
+          sock=$(zmx version | sed -n 's/^socket_dir\t*//p')
+          if [[ $new == */* || -e $sock/$new ]]; then
+            echo "zl: cannot rename $old to $new: the name has a / or is taken" >&2
+          elif mv -- "$sock/$old" "$sock/$new"; then
+            recent=("${(@)recent:/$old/$new}")
+            [[ $name == "$old" ]] && name=$new
+          fi
+          continue ;;
         5) # Ctrl+\ again: switch to the session before the one just left
           if [[ -n $recent[2] ]] && zmx list --short | grep -qxF -- "$recent[2]"; then
             next=$recent[2]
