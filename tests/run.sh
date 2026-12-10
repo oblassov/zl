@@ -1,0 +1,111 @@
+#!/bin/sh
+# Test zl against a private zmx session directory, so the tests never see or
+# touch the user's own sessions. Each check prints PASS or FAIL, and the script
+# exits 1 if any check fails. The menu checks drive zl in a scripted terminal
+# with timed key presses, so a slow machine may need longer pauses.
+set -u
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+ZMX_DIR=$work/sock
+export ZMX_DIR
+unset ZMX_SESSION
+failures=0
+
+cleanup() {
+  for s in $(zmx list --short 2>/dev/null); do zmx kill "$s" >/dev/null 2>&1; done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+# check DESCRIPTION EXPECTED ACTUAL
+check() {
+  if [ "$2" = "$3" ]; then
+    echo "PASS $1"
+  else
+    echo "FAIL $1: expected [$2], got [$3]"
+    failures=$((failures + 1))
+  fi
+}
+
+# attached: the names of the sessions with a client attached
+attached() {
+  zmx list | grep 'clients=1' | cut -f1 | sed 's/^ *name=//' | tr '\n' ' ' | sed 's/ $//'
+}
+
+# field SESSION KEY: the value of KEY in the zmx list line of SESSION
+field() {
+  zmx list | awk -F'\t' -v s="$1" -v k="$2" '{
+    n = $1; sub(/^ *name=/, "", n)
+    if (n == s) for (i = 2; i <= NF; i++) if (index($i, k "=") == 1) print substr($i, length(k) + 2)
+  }'
+}
+
+# run_zl ARGS KEYS: run "zl ARGS" in a scripted terminal fed by the function
+# KEYS, then print zl's exit status and the terminal's quit key afterwards
+run_zl() {
+  printf '. %s/zl.zsh\nzl %s\necho "ZL-EXIT=$?"\nstty -a\n' "$here" "$1" >"$work/t.zsh"
+  "$2" | script -q -c "zsh -f $work/t.zsh" "$work/t.log" >/dev/null 2>&1
+  printf '%s %s' "$(grep -a -o 'ZL-EXIT=[0-9]*' "$work/t.log" | cut -d= -f2)" \
+    "$(grep -a -o 'quit = [^;]*' "$work/t.log" | tr -d '\r')"
+}
+
+# Help and the inside-a-session guard
+for a in help -h --help; do
+  check "zl $a prints the manual" "zl - switch between zmx sessions from one terminal" \
+    "$(zsh -fc ". '$here/zl.zsh'; zl $a" | head -n 1)"
+done
+check "zl refuses inside a session" 1 "$(ZMX_SESSION=x zsh -fc ". '$here/zl.zsh'; zl" 2>/dev/null; echo $?)"
+
+# The list: decoded folders, and the session just left comes first. The
+# folders stay in place, and the menu checks reuse "zt dir".
+for d in "zt dir" "zt é" "zt 100%"; do
+  mkdir "$work/$d"
+  (cd "$work/$d" && zmx run "$d" true >/dev/null 2>&1)
+  check "list shows the folder of session '$d'" "$work/$d" \
+    "$("$here/zl_list.sh" | awk -F'\t' -v s="$d" '$1 == s { print $3 }')"
+done
+check "list puts the given session first" "zt é" "$("$here/zl_list.sh" "zt é" | head -n 1 | cut -f1)"
+for d in "zt dir" "zt é" "zt 100%"; do zmx kill "$d" >/dev/null; done
+
+# The preview turns cursor-forward codes into spaces
+zmx run zt-p printf 'a\033[5Cb\n' >/dev/null 2>&1
+check "preview keeps gaps drawn with cursor-forward codes" 1 \
+  "$("$here/zl_preview.sh" zt-p | grep -c 'a     b')"
+zmx kill zt-p >/dev/null
+
+# The menu, driven key by key
+(cd "$work/zt dir" && zmx run zt-dir true >/dev/null 2>&1)
+keys_main() {
+  sleep 2; attached >"$work/start"
+  printf '\034'; sleep 1.5; printf '\r'; sleep 1.5; attached >"$work/enter"
+  printf '\034'; sleep 1.5; printf 'zt-b'; sleep 0.7; printf '\r'; sleep 1.5; attached >"$work/create"
+  printf '\034'; sleep 0.05; printf '\034'; sleep 2; attached >"$work/previous"
+  printf '\034'; sleep 1.5; printf '\033'; sleep 1.5; attached >"$work/esc"
+  printf '\034'; sleep 1.5; printf 'zt-c sleep 300'; sleep 0.7; printf '\r'; sleep 1.5; field zt-c cmd >"$work/command"
+  printf '\034'; sleep 1.5; printf 'zt-q true'; sleep 0.7; printf '\r'; sleep 2
+  printf 'zt-dir'; sleep 0.7; printf '\033n'; sleep 1; printf 'zt-n\r'; sleep 1.5
+  field zt-n cwd | sed 's|^file://[^/]*||' >"$work/alt-n"
+  printf '\034'; sleep 1.5; printf 'zt-a'; sleep 0.7; printf '\033r'; sleep 1; printf 'echo sent-ok\r'; sleep 1.5
+  zmx history zt-a | grep -c '^sent-ok$' >"$work/alt-r"
+  printf '\025zt-b'; sleep 0.7; printf '\004'; sleep 1; printf 'y\r'; sleep 1.5
+  zmx list --short | grep -c '^zt-b$' >"$work/ctrl-d"
+  printf '\021'; sleep 1.5
+}
+result=$(run_zl zt-a keys_main)
+check "zl NAME attaches to NAME" zt-a "$(cat "$work/start")"
+check "Enter on the first line goes back to the session just left" zt-a "$(cat "$work/enter")"
+check "Enter on a new name creates it" zt-b "$(cat "$work/create")"
+check "Ctrl+\\ twice switches to the previous session" zt-a "$(cat "$work/previous")"
+check "Esc goes back to the session just left" zt-a "$(cat "$work/esc")"
+check "NAME COMMAND runs COMMAND" "sleep 300" "$(cat "$work/command")"
+check "a command that exits at once reopens the menu, and Alt+N creates in the folder" \
+  "$(printf '%s' "$work" | sed 's/ /%20/g')/zt%20dir" "$(cat "$work/alt-n")"
+check "Alt+R types a command into the session" 1 "$(cat "$work/alt-r")"
+check "Ctrl+D with y kills the session" 0 "$(cat "$work/ctrl-d")"
+check "Ctrl+Q quits with status 0 and restores the quit key" "0 quit = ^\\" "$result"
+
+keys_esc() { sleep 2; printf '\033'; sleep 1.5; }
+check "plain zl quits on Esc when there is no session to go back to" "0 quit = ^\\" "$(run_zl '' keys_esc)"
+
+[ "$failures" -eq 0 ] && echo "All checks passed." || echo "$failures check(s) failed."
+[ "$failures" -eq 0 ]

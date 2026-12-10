@@ -1,0 +1,111 @@
+# zl: switch between zmx sessions from one terminal with an fzf menu.
+# "zl help" prints the manual, which describes every command and key.
+# The preview moves to the right when the window has more than twice as many
+# columns as lines, because a terminal cell is about twice as tall as wide.
+zl() {
+  if [[ $1 == (help|-h|--help) ]]; then
+    cat <<'EOF'
+zl - switch between zmx sessions from one terminal
+
+USAGE
+  zl              open the session menu
+  zl NAME         attach to NAME, creating it if needed, then use the menu
+  zl help         show this manual (also zl -h and zl --help)
+
+INSIDE A SESSION
+  Ctrl+\          detach and open the menu; the session keeps running
+  Ctrl+\ Ctrl+\   switch to the previous session
+  exit            end the session for good
+
+IN THE MENU
+  type text       filter the list by session name
+  Up / Down       move the highlight
+  Enter           attach to the highlighted session, or create the typed
+                  name if no session matches
+  NAME COMMAND    then Enter: create NAME running COMMAND, such as
+                  "editor nvim ."; quotes work as in a shell
+  Alt+Enter       create exactly the typed name, even if it matches a session
+  Alt+N           ask for "NAME [COMMAND]" and create it in the highlighted
+                  session's folder
+  Alt+R           ask for a command and type it into the highlighted session;
+                  the menu stays open
+  Ctrl+D          kill the highlighted session after a y/N question
+  Ctrl+\          switch to the previous session
+  Esc             go back to the session just left (Ctrl+C and Ctrl+G too)
+  Ctrl+Q          quit zl; every session keeps running
+
+LIST AND PREVIEW
+  Each line shows a session's name, program, folder and attached clients.
+  The session just left comes first. The preview shows the highlighted
+  session's screen: on the right in a landscape window, below the list in a
+  portrait one.
+
+NOTES
+  zl refuses to run inside a zmx session.
+  Alt+R types into whatever runs in the session, Neovim included.
+  Ctrl+[ does not work as Esc: Ghostty sends it as ESC [ 91 ; 5 u.
+  Without zl, plain zmx works: zmx attach NAME, zmx list, zmx kill NAME.
+  Files: ~/.custom/zl/zl.zsh (this command), ~/.custom/zl/zl_list.sh (the
+  list), ~/.custom/zl/zl_preview.sh (the preview).
+EOF
+    return 0
+  fi
+  if [[ -n $ZMX_SESSION ]]; then
+    echo "zl: already inside zmx session $ZMX_SESSION" >&2
+    return 1
+  fi
+  local name=$1 prev next dir=$PWD rc
+  local -a words cmd
+  # Ctrl+\ is the terminal's quit key outside raw mode. Turn it off while zl
+  # runs, so a second Ctrl+\ pressed before fzf starts waits for fzf instead
+  # of killing it. The always block restores the terminal however zl ends.
+  local tty_settings=$(stty -g)
+  stty quit undef
+  {
+    while true; do
+      if [[ -n $name ]]; then
+        # A command that exits at once makes attach fail. zmx prints the error,
+        # and the menu opens again instead of zl stopping.
+        (cd -- "$dir" && zmx attach "$name" "${cmd[@]}")
+        cmd=()
+      fi
+      next=$("$HOME/.custom/zl/zl_list.sh" "$name" | fzf --prompt "zmx session> " --height 100% \
+        --delimiter '\t' --with-nth 1,2 --nth 1 --accept-nth 1 --tabstop 1 \
+        --preview '"$HOME/.custom/zl/zl_preview.sh" {1}' --preview-window down,50% \
+        --bind 'start,resize:transform:[ "$FZF_COLUMNS" -gt $((FZF_LINES * 2)) ] && echo "change-preview-window(right,50%)" || echo "change-preview-window(down,50%)"' \
+        --header $'Enter: attach or create (NAME COMMAND runs COMMAND)  Alt+Enter: create typed name\nAlt+N: new session in highlighted folder  Alt+R: type a command into highlighted\nCtrl+D: kill  Ctrl+\\: previous session  Esc: back  Ctrl+Q: quit' \
+        --bind enter:accept-or-print-query --bind alt-enter:print-query \
+        --bind 'ctrl-d:execute(printf "Kill zmx session %s? [y/N] " {1}; read -r answer; [ "$answer" = y ] && zmx kill {1})+reload("$HOME/.custom/zl/zl_list.sh")' \
+        --bind 'alt-n:become(printf "New session in %s, NAME [COMMAND]: " {3} >/dev/tty; read -r line </dev/tty; printf "%s\t%s" {3} "$line"; exit 4)' \
+        --bind 'alt-r:execute(printf "Command to type into %s: " {1}; read -r line; [ -n "$line" ] && zmx send {1} "$(printf "%s\r" "$line")")+refresh-preview' \
+        --bind 'ctrl-q:become(exit 3)' --bind 'ctrl-\:become(exit 5)')
+      rc=$?
+      dir=$PWD
+      case $rc in
+        0) ;;
+        4) # Alt+N: next is "FOLDER<TAB>NAME [COMMAND...]"
+          dir=${next%%$'\t'*}
+          next=${next#*$'\t'} ;;
+        130) # Esc, Ctrl+C or Ctrl+G: reattach the session just left, or stop if there is none
+          [[ -n $name ]] || return 0
+          continue ;;
+        3) return 0 ;; # Ctrl+Q
+        5) # Ctrl+\ again: switch to the session before the one just left
+          if [[ -n $prev ]] && zmx list --short | grep -qxF -- "$prev"; then
+            next=$prev
+          else
+            continue
+          fi ;;
+        *) echo "zl: fzf failed" >&2; return 1 ;;
+      esac
+      words=(${(Q)${(z)next}})
+      if (( ${#words} )); then
+        [[ $words[1] != "$name" ]] && prev=$name
+        name=$words[1]
+        cmd=(${words[2,-1]})
+      fi
+    done
+  } always {
+    stty "$tty_settings"
+  }
+}
