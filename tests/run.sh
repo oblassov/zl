@@ -139,6 +139,23 @@ check "F2 refuses a name that is taken" 2 "$(cat "$work/rename-taken")"
 zmx send zt-r "$(printf 'exit\r')" >/dev/null; sleep 1.5
 check "list hides a renamed session that has ended" 0 "$("$here/zl_list.sh" | cut -f1 | grep -c '^zt-r$')"
 
+# The shell in a renamed session sources zl.zsh from a private ZDOTDIR, as a
+# shell that sources zl.zsh from ~/.zshrc does, and prints ZMX_SESSION after
+# F2 has renamed its session.
+mkdir "$work/zdot"
+printf '. %s/zl.zsh\n' "$here" >"$work/zdot/.zshrc"
+zmx run zt-e true >/dev/null 2>&1
+zmx send zt-e "$(printf 'ZDOTDIR=%s exec zsh -i\r' "$work/zdot")" >/dev/null; sleep 1.5
+keys_follow() {
+  sleep 2; printf '\034'; sleep 1.5; printf '\033OQ'; sleep 1; printf 'zt-f\r'; sleep 1.5
+  zmx send zt-f "$(printf '\r')"; sleep 1
+  zmx send zt-f "$(printf "print -r -- \"E=\$ZMX_SESSION\"\r")"; sleep 1
+  zmx history zt-f | grep -a -c '^E=zt-f' >"$work/follow"
+  printf '\021'; sleep 1.5
+}
+run_zl zt-e keys_follow >/dev/null
+check "the shell in a renamed session takes the new name" 1 "$(cat "$work/follow")"
+
 # A clone outside ~/.custom/zl: copy the scripts elsewhere and hide the real
 # home, so zl can only find its list and preview next to the zl.zsh it was
 # sourced from. Up then Enter attaches the second line, which needs the list.

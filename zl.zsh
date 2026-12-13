@@ -46,9 +46,10 @@ NOTES
   zl refuses to run inside a zmx session.
   Alt+R types into whatever runs in the session, Neovim included.
   Ctrl+[ does not work as Esc: Ghostty sends it as ESC [ 91 ; 5 u.
-  zmx has no rename, so F2 moves the session's socket. The shell inside a
-  renamed session keeps the old name in ZMX_SESSION, so zmx detach fails
-  there; Ctrl+\ works. zmx keeps writing its log under the old name.
+  zmx has no rename, so F2 moves the session's socket. The session's shell
+  takes the new name into ZMX_SESSION at its next prompt, so the prompt and
+  zmx detach follow the rename. A program or nested shell started before the
+  rename keeps the old name. zmx keeps writing its log under the old name.
   Without zl, plain zmx works: zmx attach NAME, zmx list, zmx kill NAME.
   Files: zl.zsh (this command), zl_list.sh (the list) and zl_preview.sh (the
   preview), all in the folder zl.zsh was sourced from.
@@ -106,7 +107,7 @@ EOF
           old=${next%%$'\t'*} new=${next#*$'\t'}
           skip_attach=1
           [[ -n $new ]] || continue
-          sock=$(zmx version | sed -n 's/^socket_dir\t*//p')
+          sock=$(_zl_socket_dir)
           if [[ $new == */* || -e $sock/$new ]]; then
             echo "zl: cannot rename $old to $new: the name has a / or is taken" >&2
           elif mv -- "$sock/$old" "$sock/$new"; then
@@ -132,3 +133,24 @@ EOF
     stty "$tty_settings"
   }
 }
+
+# _zl_socket_dir: print the folder that holds zmx's session sockets.
+_zl_socket_dir() {
+  zmx version | sed -n 's/^socket_dir\t*//p'
+}
+
+# zmx sets ZMX_SESSION when it starts a session's shell, and F2 renames the
+# session by moving its socket, so the shell keeps the old name. Before each
+# prompt, when the socket for ZMX_SESSION is gone, take the name of the
+# session whose shell is this one: zmx list reports the shell's pid.
+# The hook runs first, so prompt themes that show ZMX_SESSION see the new name.
+_zl_follow_rename() {
+  [[ -n $ZMX_SESSION ]] || return 0
+  : ${_zl_sock:=$(_zl_socket_dir)}
+  [[ -S $_zl_sock/$ZMX_SESSION ]] && return 0
+  local name=$(zmx list 2>/dev/null | awk -F'\t' -v pid="pid=$$" \
+    '$2 == pid { sub(/^ *name=/, "", $1); print $1 }')
+  [[ -n $name ]] && export ZMX_SESSION=$name
+  return 0
+}
+precmd_functions=(_zl_follow_rename ${precmd_functions:#_zl_follow_rename})
