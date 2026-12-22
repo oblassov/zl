@@ -47,7 +47,6 @@ LIST AND PREVIEW
 NOTES
   zl refuses to run inside a zmx session.
   Alt+R types into whatever runs in the session, Neovim included.
-  Ctrl+[ does not work as Esc: Ghostty sends it as ESC [ 91 ; 5 u.
   zmx has no rename, so F2 moves the session's socket. The session's shell
   takes the new name into ZMX_SESSION at its next prompt, so the prompt and
   zmx detach follow the rename. A program or nested shell started before the
