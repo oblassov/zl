@@ -32,7 +32,9 @@ IN THE MENU
   Ctrl+D          kill the highlighted session after a y/N question
   F2              ask for a new name and rename the highlighted session
   Ctrl+\          switch to the previous session
-  Esc             go back to the session just left (Ctrl+C and Ctrl+G too)
+  Esc             go back to the session just left (Ctrl+C and Ctrl+G too);
+                  if it has ended, to the one before it, or quit zl if every
+                  session entered from this zl has ended
   Ctrl+Q          quit zl; every session keeps running
 
 LIST AND PREVIEW
@@ -61,7 +63,7 @@ EOF
     return 1
   fi
   local name=$1 next dir=$PWD rc old new sock skip_attach=0
-  local -a words cmd recent
+  local -a words cmd recent live
   # The helper scripts sit next to zl.zsh, wherever it was cloned.
   local here=${functions_source[zl]:A:h}
   # Ctrl+\ is the terminal's quit key outside raw mode. Turn it off while zl
@@ -99,8 +101,12 @@ EOF
         4) # Alt+N: next is "FOLDER<TAB>NAME [COMMAND...]"
           dir=${next%%$'\t'*}
           next=${next#*$'\t'} ;;
-        130) # Esc, Ctrl+C or Ctrl+G: reattach the session just left, or stop if there is none
-          [[ -n $name ]] || return 0
+        130) # Esc, Ctrl+C or Ctrl+G: reattach the newest entered session that still
+          # runs, or stop if there is none. zmx attach would start an ended one again.
+          live=(${(f)"$("$here/zl_list.sh" | cut -f1)"})
+          recent=(${recent:*live})
+          (( ${#recent} )) || return 0
+          name=$recent[1]
           continue ;;
         3) return 0 ;; # Ctrl+Q
         6) # F2: next is "OLD<TAB>NEW". Reopen the menu without attaching.

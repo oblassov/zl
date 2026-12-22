@@ -139,6 +139,22 @@ check "F2 refuses a name that is taken" 2 "$(cat "$work/rename-taken")"
 zmx send zt-r "$(printf 'exit\r')" >/dev/null; sleep 1.5
 check "list hides a renamed session that has ended" 0 "$("$here/zl_list.sh" | cut -f1 | grep -c '^zt-r$')"
 
+# zt-k is entered from zt-j and killed in the menu, then the shell in zt-j exits.
+keys_ended() {
+  sleep 2; printf '\034'; sleep 1.5; printf 'zt-k'; sleep 0.7; printf '\r'; sleep 1.5
+  printf '\034'; sleep 1.5; printf '\004'; sleep 1; printf 'y\r'; sleep 1.5
+  printf '\033'; sleep 1.5; attached >"$work/esc-killed"
+  printf 'exit\r'; sleep 1.5; printf '\033'; sleep 1.5
+  zmx list --short | grep -c '^zt-[jk]$' >"$work/esc-ended"
+  grep -a -c 'ZL-EXIT=0' "$work/t.log" >"$work/esc-quit"
+  # Esc has quit zl by now. If it did not, these keys do, so the test cannot hang.
+  printf '\034'; sleep 1; printf '\021'; sleep 1
+}
+run_zl zt-j keys_ended >/dev/null
+check "Esc after killing the session just left goes to the one before it" zt-j "$(cat "$work/esc-killed")"
+check "Esc quits when every session entered has ended" 1 "$(cat "$work/esc-quit")"
+check "Esc does not start an ended session again" 0 "$(cat "$work/esc-ended")"
+
 # The shell in a renamed session sources zl.zsh from a private ZDOTDIR, as a
 # shell that sources zl.zsh from ~/.zshrc does, and prints ZMX_SESSION after
 # F2 has renamed its session.
